@@ -40,3 +40,9 @@ yarn-error.log*
 next-env.d.ts
 todo.md
 
+
+# Élisée : secrets, données perso et sauvegardes
+.env*
+!.env.sample
+data/
+*.avant-*

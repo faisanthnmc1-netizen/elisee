@@ -50,10 +50,12 @@ export function useRealtimeSession(callbacks: RealtimeSessionCallbacks = {}) {
         historyHandlers.handleTranscriptionCompleted(event);
         break;
       }
+      case "response.output_audio_transcript.done":
       case "response.audio_transcript.done": {
         historyHandlers.handleTranscriptionCompleted(event);
         break;
       }
+      case "response.output_audio_transcript.delta":
       case "response.audio_transcript.delta": {
         historyHandlers.handleTranscriptionDelta(event);
         break;
@@ -118,7 +120,11 @@ export function useRealtimeSession(callbacks: RealtimeSessionCallbacks = {}) {
       extraContext,
       outputGuardrails,
     }: ConnectOptions) => {
-      if (sessionRef.current) return; // already connected
+      if (sessionRef.current) {
+        // Une session précédente traîne : on la ferme pour repartir proprement.
+        try { sessionRef.current.close(); } catch {}
+        sessionRef.current = null;
+      }
 
       updateStatus('CONNECTING');
 
@@ -134,17 +140,30 @@ export function useRealtimeSession(callbacks: RealtimeSessionCallbacks = {}) {
             return pc;
           },
         }),
-        model: 'gpt-4o-realtime-preview-2025-06-03',
+        model: 'gpt-realtime-2.1',
         config: {
-          inputAudioTranscription: {
-            model: 'gpt-4o-mini-transcribe',
+          audio: {
+            input: { transcription: { model: 'gpt-4o-mini-transcribe', language: 'fr' } },
+            output: { voice: 'ash' },
           },
         },
         outputGuardrails: outputGuardrails ?? [],
         context: extraContext ?? {},
       });
 
-      await sessionRef.current.connect({ apiKey: ek });
+      try {
+        await sessionRef.current.connect({ apiKey: ek });
+      } catch (err) {
+        // Correctif Élisée : sans ce nettoyage, une tentative ratée (micro refusé,
+        // erreur serveur...) laissait sessionRef rempli, et chaque clic suivant sur
+        // « Connect » sortait aussitôt par « already connected » : bloqué sur « Connecting... ».
+        console.error('[Élisée] Échec de connexion Realtime :', err);
+        logClientEvent({ message: String((err as any)?.message ?? err) }, 'error.connect_failed');
+        try { sessionRef.current?.close(); } catch {}
+        sessionRef.current = null;
+        updateStatus('DISCONNECTED');
+        throw err;
+      }
       updateStatus('CONNECTED');
     },
     [callbacks, updateStatus],

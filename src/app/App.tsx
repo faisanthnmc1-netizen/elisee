@@ -18,6 +18,7 @@ import type { RealtimeAgent } from '@openai/agents/realtime';
 import { useTranscript } from "@/app/contexts/TranscriptContext";
 import { useEvent } from "@/app/contexts/EventContext";
 import { useRealtimeSession } from "./hooks/useRealtimeSession";
+import { useLocalSession } from "./hooks/useLocalSession";
 import { createModerationGuardrail } from "@/app/agentConfigs/guardrails";
 
 // Agent configs
@@ -27,12 +28,14 @@ import { chatSupervisorScenario } from "@/app/agentConfigs/chatSupervisor";
 import { customerServiceRetailCompanyName } from "@/app/agentConfigs/customerServiceRetail";
 import { chatSupervisorCompanyName } from "@/app/agentConfigs/chatSupervisor";
 import { simpleHandoffScenario } from "@/app/agentConfigs/simpleHandoff";
+import { eliseeAgents } from "@/app/agentConfigs/elisee";
 
 // Map used by connect logic for scenarios defined via the SDK.
 const sdkScenarioMap: Record<string, RealtimeAgent[]> = {
   simpleHandoff: simpleHandoffScenario,
   customerServiceRetail: customerServiceRetailScenario,
   chatSupervisor: chatSupervisorScenario,
+  elisee: eliseeAgents,
 };
 
 import useAudioDownload from "./hooks/useAudioDownload";
@@ -87,6 +90,18 @@ function App() {
     }
   }, [sdkAudioElement]);
 
+  // Élisée local : ?mode=openai ou ?mode=local dans l'adresse force le mode ;
+  // sinon NEXT_PUBLIC_ELISEE_MODE (dans .env.local) décide. Les deux sessions existent, une seule sert.
+  const modeLocal = (searchParams.get("mode") ?? process.env.NEXT_PUBLIC_ELISEE_MODE ?? "openai") === "local";
+  const rappelsSession = {
+    onConnectionChange: (s: SessionStatus) => setSessionStatus(s as SessionStatus),
+    onAgentHandoff: (agentName: string) => {
+      handoffTriggeredRef.current = true;
+      setSelectedAgentName(agentName);
+    },
+  };
+  const sessionOpenAI = useRealtimeSession(rappelsSession);
+  const sessionLocale = useLocalSession(rappelsSession);
   const {
     connect,
     disconnect,
@@ -94,13 +109,7 @@ function App() {
     sendEvent,
     interrupt,
     mute,
-  } = useRealtimeSession({
-    onConnectionChange: (s) => setSessionStatus(s as SessionStatus),
-    onAgentHandoff: (agentName: string) => {
-      handoffTriggeredRef.current = true;
-      setSelectedAgentName(agentName);
-    },
-  });
+  } = modeLocal ? sessionLocale : sessionOpenAI;
 
   const [sessionStatus, setSessionStatus] =
     useState<SessionStatus>("DISCONNECTED");
@@ -201,7 +210,7 @@ function App() {
       setSessionStatus("CONNECTING");
 
       try {
-        const EPHEMERAL_KEY = await fetchEphemeralKey();
+        const EPHEMERAL_KEY = modeLocal ? "local" : await fetchEphemeralKey();
         if (!EPHEMERAL_KEY) return;
 
         // Ensure the selectedAgentName is first so that it becomes the root
@@ -214,6 +223,8 @@ function App() {
 
         const companyName = agentSetKey === 'customerServiceRetail'
           ? customerServiceRetailCompanyName
+          : agentSetKey === 'elisee'
+          ? 'Élisée'
           : chatSupervisorCompanyName;
         const guardrail = createModerationGuardrail(companyName);
 
@@ -272,8 +283,10 @@ function App() {
 
     sendEvent({
       type: 'session.update',
+      // API Realtime GA : session.type obligatoire, turn_detection sous audio.input
       session: {
-        turn_detection: turnDetection,
+        type: 'realtime',
+        audio: { input: { turn_detection: turnDetection } },
       },
     });
 
@@ -434,6 +447,21 @@ function App() {
 
   return (
     <div className="text-base flex flex-col h-screen bg-gray-100 text-gray-800 relative">
+
+      {/* ── Bouton Couper fixe ── visible dès que la session est active ── */}
+      {(sessionStatus === "CONNECTED" || sessionStatus === "CONNECTING") && (
+        <button
+          onClick={onToggleConnection}
+          aria-label="Couper la connexion avec Élisée"
+          className="fixed bottom-24 right-6 z-50 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white font-bold text-lg px-7 py-4 rounded-2xl shadow-2xl flex items-center gap-3 transition-colors"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6">
+            <path d="M6 6h12v12H6z"/>
+          </svg>
+          Couper
+        </button>
+      )}
+
       <div className="p-5 text-lg font-semibold flex justify-between items-center">
         <div
           className="flex items-center cursor-pointer"
